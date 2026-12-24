@@ -12,6 +12,7 @@ user-made levels. There are no third-party dependencies.
 - Synthesised sound effects and music (Web Audio, no sample files)
 - Keyboard or touch controls, so it plays on phones and tablets
 - Server-side high-score table
+- English and Swedish: follows the browser, or pick a flag in the top right corner
 - Level editor with test play; saved levels are playable by everyone on the server
 
 ## Running
@@ -95,7 +96,7 @@ Choose **LEVEL EDITOR** on the title screen.
 | `cmd/client` | The game (WebAssembly): rendering, input, audio, editor |
 | `internal/game` | Platform-independent game simulation |
 | `internal/level` | Level format, validation and the 30 built-in levels |
-| `web` | HTML and CSS; the build puts `game.wasm` and `wasm_exec.js` here |
+| `web` | HTML, CSS, the language switch and the Swedish texts (`js/lang/sv.js`); the build puts `game.wasm` and `wasm_exec.js` here |
 
 ### API
 

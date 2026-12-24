@@ -27,6 +27,10 @@ type editor struct {
 	last   int // last terrain segment edited during a drag
 	dirty  bool
 	rng    *rand.Rand
+
+	msg     string // the status line, translated when shown
+	msgArgs []any
+	msgErr  bool
 }
 
 const minimapH = 62.0
@@ -42,14 +46,27 @@ func newEditor(a *app) *editor {
 
 func (e *editor) el(id string) js.Value { return e.a.doc.Call("getElementById", id) }
 
-func (e *editor) status(msg string, isErr bool) {
+// status shows a message on the status line; args are the parameters of tr.
+func (e *editor) status(isErr bool, msg string, args ...any) {
+	e.msg, e.msgArgs, e.msgErr = msg, args, isErr
 	s := e.el("ed-status")
-	s.Set("textContent", msg)
+	s.Set("textContent", tr(msg, args...))
 	cls := ""
 	if isErr {
 		cls = "err"
 	}
 	s.Set("className", cls)
+}
+
+// relabel shows the panel in a new language. The page takes care of the text
+// that is in index.html.
+func (e *editor) relabel() {
+	if e.a.mode != modeEditor {
+		return // open and resume fill the panel
+	}
+	e.rebuildWaves()
+	e.refreshList()
+	e.status(e.msgErr, e.msg, e.msgArgs...)
 }
 
 func (e *editor) open() {
@@ -58,7 +75,7 @@ func (e *editor) open() {
 	e.a.doc.Get("body").Get("classList").Call("add", "editing")
 	e.syncForm()
 	e.refreshList()
-	e.status("Pick a tool, then click or drag in the level.", false)
+	e.status(false, "Pick a tool, then click or drag in the level.")
 }
 
 // resume returns to the editor after a test play.
@@ -66,12 +83,13 @@ func (e *editor) resume() {
 	e.a.mode = modeEditor
 	e.a.audio.setSong(-1, 0)
 	e.a.doc.Get("body").Get("classList").Call("add", "editing")
+	e.relabel()
 }
 
 func (e *editor) hide() { e.a.doc.Get("body").Get("classList").Call("remove", "editing") }
 
 func (e *editor) close() {
-	if e.dirty && !js.Global().Call("confirm", "Leave the editor? Unsaved changes stay in the editor only until you reload the page.").Bool() {
+	if e.dirty && !js.Global().Call("confirm", tr("Leave the editor? Unsaved changes stay in the editor only until you reload the page.")).Bool() {
 		return
 	}
 	e.hide()
@@ -105,11 +123,11 @@ func (e *editor) rebuildWaves() {
 	body.Set("textContent", "")
 	for i, w := range e.lv.Waves {
 		idx := strconv.Itoa(i)
-		tr := doc.Call("createElement", "tr")
+		row := doc.Call("createElement", "tr")
 		cell := func(child js.Value) {
 			td := doc.Call("createElement", "td")
 			td.Call("appendChild", child)
-			tr.Call("appendChild", td)
+			row.Call("appendChild", td)
 		}
 		num := func(field string, v float64, min, max int) js.Value {
 			in := doc.Call("createElement", "input")
@@ -131,7 +149,7 @@ func (e *editor) rebuildWaves() {
 			}
 			o := doc.Call("createElement", "option")
 			o.Set("value", t)
-			o.Set("textContent", t)
+			o.Set("textContent", tr(t))
 			sel.Call("appendChild", o)
 		}
 		sel.Set("value", w.Type)
@@ -139,10 +157,10 @@ func (e *editor) rebuildWaves() {
 		cell(num("count", float64(w.Count), 1, level.MaxWaveCount))
 		del := doc.Call("createElement", "button")
 		del.Set("textContent", "✕")
-		del.Set("title", "Remove this wave")
+		del.Set("title", tr("Remove this wave"))
 		del.Get("dataset").Set("del", idx)
 		cell(del)
-		body.Call("appendChild", tr)
+		body.Call("appendChild", row)
 	}
 }
 
@@ -150,17 +168,18 @@ func (e *editor) refreshList() {
 	request("GET", "/api/levels", nil, func(status int, data []byte) {
 		var list []level.Summary
 		if status != 200 || json.Unmarshal(data, &list) != nil {
-			e.status("Could not fetch the level list from the server.", true)
+			e.status(true, "Could not fetch the level list from the server.")
 			return
 		}
 		sel := e.el("ed-load")
+		chosen := sel.Get("value").String()
 		sel.Set("textContent", "")
 		for i, s := range list {
 			o := e.a.doc.Call("createElement", "option")
 			o.Set("value", s.ID)
 			label := s.Name
 			if s.Builtin {
-				label = "Campaign " + strconv.Itoa(i+1) + ": " + label
+				label = tr("Campaign {n}: {name}", "n", i+1, "name", phrase(s.Name))
 			} else if s.Author != "" {
 				label += " — " + s.Author
 			}
@@ -169,6 +188,8 @@ func (e *editor) refreshList() {
 		}
 		if e.lv.ID != "" {
 			sel.Set("value", e.lv.ID)
+		} else if chosen != "" {
+			sel.Set("value", chosen)
 		}
 	})
 }
@@ -244,7 +265,7 @@ func (e *editor) bind() {
 	})
 	click("ed-addwave", func() {
 		if len(e.lv.Waves) >= level.MaxWaves {
-			e.status("That is the maximum number of waves.", true)
+			e.status(true, "That is the maximum number of waves.")
 			return
 		}
 		t := 10.0
@@ -277,7 +298,7 @@ func (e *editor) bind() {
 	})
 
 	click("ed-new", func() {
-		if e.dirty && !js.Global().Call("confirm", "Discard the current level?").Bool() {
+		if e.dirty && !js.Global().Call("confirm", tr("Discard the current level?")).Bool() {
 			return
 		}
 		author := e.lv.Author
@@ -287,14 +308,14 @@ func (e *editor) bind() {
 		e.cam = e.lv.Width()/2 - viewW/2
 		e.dirty = false
 		e.syncForm()
-		e.status("New level.", false)
+		e.status(false, "New level.")
 	})
 	click("ed-loadbtn", e.load)
 	click("ed-save", e.save)
 	click("ed-delete", e.remove)
 	click("ed-test", func() {
 		if err := e.lv.Validate(); err != nil {
-			e.status("Cannot test: "+err.Error()+".", true)
+			e.status(true, "Cannot test: {error}.", "error", phrase(err.Error()))
 			return
 		}
 		e.hide()
@@ -349,20 +370,22 @@ func (e *editor) load() {
 	if id == "" {
 		return
 	}
-	if e.dirty && !js.Global().Call("confirm", "Discard the current level and load another?").Bool() {
+	if e.dirty && !js.Global().Call("confirm", tr("Discard the current level and load another?")).Bool() {
 		return
 	}
 	request("GET", "/api/levels/"+id, nil, func(status int, data []byte) {
 		var lv level.Level
 		if status != 200 || json.Unmarshal(data, &lv) != nil || lv.Validate() != nil {
-			e.status("Load failed: "+apiError(data, "server unreachable")+".", true)
+			e.status(true, "Load failed: {error}.", "error", phrase(apiError(data, mark("server unreachable"))))
 			return
 		}
-		msg := "Loaded “" + lv.Name + "”."
+		msg := mark("Loaded “{name}”.")
+		var name any = lv.Name
 		if lv.Builtin {
+			name = phrase(lv.Name)
 			// campaign levels are templates: saving creates your own copy
 			lv.ID, lv.Builtin, lv.Author = "", false, e.lv.Author
-			msg += " Saving will create your own copy."
+			msg = mark("Loaded “{name}”. Saving will create your own copy.")
 		}
 		if lv.Colonists == nil {
 			lv.Colonists = []float64{}
@@ -377,46 +400,46 @@ func (e *editor) load() {
 		e.cam = lv.Width()/2 - viewW/2
 		e.dirty = false
 		e.syncForm()
-		e.status(msg, false)
+		e.status(false, msg, "name", name)
 	})
 }
 
 func (e *editor) save() {
 	if err := e.lv.Validate(); err != nil {
-		e.status("Cannot save: "+err.Error()+".", true)
+		e.status(true, "Cannot save: {error}.", "error", phrase(err.Error()))
 		return
 	}
 	body, _ := json.Marshal(e.lv)
-	e.status("Saving...", false)
+	e.status(false, "Saving...")
 	request("POST", "/api/levels", body, func(status int, data []byte) {
 		var saved level.Level
 		if status != 200 || json.Unmarshal(data, &saved) != nil || saved.ID == "" {
-			e.status("Save failed: "+apiError(data, "server unreachable")+".", true)
+			e.status(true, "Save failed: {error}.", "error", phrase(apiError(data, mark("server unreachable"))))
 			return
 		}
 		e.lv.ID = saved.ID
 		e.dirty = false
-		e.status("Saved. Play it from SINGLE LEVEL on the title screen.", false)
+		e.status(false, "Saved. Play it from SINGLE LEVEL on the title screen.")
 		e.refreshList()
 	})
 }
 
 func (e *editor) remove() {
 	if e.lv.ID == "" {
-		e.status("This level has not been saved, so there is nothing to delete.", true)
+		e.status(true, "This level has not been saved, so there is nothing to delete.")
 		return
 	}
-	if !js.Global().Call("confirm", "Delete “"+e.lv.Name+"” from the server?").Bool() {
+	if !js.Global().Call("confirm", tr("Delete “{name}” from the server?", "name", e.lv.Name)).Bool() {
 		return
 	}
 	request("DELETE", "/api/levels/"+e.lv.ID, nil, func(status int, data []byte) {
 		if status != 200 {
-			e.status("Delete failed: "+apiError(data, "server unreachable")+".", true)
+			e.status(true, "Delete failed: {error}.", "error", phrase(apiError(data, mark("server unreachable"))))
 			return
 		}
 		e.lv.ID = ""
 		e.dirty = true
-		e.status("Deleted from the server. The level is still open here.", false)
+		e.status(false, "Deleted from the server. The level is still open here.")
 		e.refreshList()
 	})
 }
@@ -544,7 +567,7 @@ func (e *editor) mouseDown(x, y float64, button int) {
 		e.erase(x, y)
 	case "colonist":
 		if len(e.lv.Colonists) >= level.MaxColonists {
-			e.status("That is the maximum number of colonists.", true)
+			e.status(true, "That is the maximum number of colonists.")
 			return
 		}
 		e.lv.Colonists = append(e.lv.Colonists, wx)
@@ -554,7 +577,7 @@ func (e *editor) mouseDown(x, y float64, button int) {
 			return
 		}
 		if len(e.lv.Entities) >= level.MaxEntities {
-			e.status("That is the maximum number of placed enemies.", true)
+			e.status(true, "That is the maximum number of placed enemies.")
 			return
 		}
 		ey := math.Floor(math.Max(level.SkyTop+20, math.Min(e.lv.GroundY(wx)-20, y)))
@@ -583,7 +606,7 @@ func (e *editor) draw() {
 	if x := e.sx(w / 2); vis(x) {
 		g.setAlpha(0.55)
 		a.drawShip(x, 230, 1, false, 0)
-		g.text("START", x, 252, 11, "#dff", "center")
+		g.text(tr("START"), x, 252, 11, "#dff", "center")
 		g.setAlpha(1)
 	}
 	for _, c := range lv.Colonists {
@@ -649,12 +672,12 @@ func (e *editor) draw() {
 	}
 	g.line(0, minimapH+0.5, viewW, minimapH+0.5, "#247", 1)
 
-	title := "LEVEL EDITOR · " + lv.Name
+	title := tr("LEVEL EDITOR") + " · " + lv.Name
 	if e.dirty {
 		title += " *"
 	}
 	g.text(title, 10, minimapH+16, 13, "#8cf", "left")
-	g.text(strconv.Itoa(len(lv.Colonists))+" COLONISTS · "+strconv.Itoa(len(lv.Entities))+" ENEMIES · "+strconv.Itoa(len(lv.Waves))+" WAVES",
+	g.text(tr("COLONISTS {n}", "n", len(lv.Colonists))+" · "+tr("ENEMIES {n}", "n", len(lv.Entities))+" · "+tr("WAVES {n}", "n", len(lv.Waves)),
 		viewW-10, minimapH+16, 13, "#8cf", "right")
-	g.text("A/D OR WHEEL: SCROLL · CLICK MINIMAP: JUMP · RIGHT-CLICK: ERASE", viewW/2, viewH-10, 11, "#678", "center")
+	g.text(tr("A/D OR WHEEL: SCROLL · CLICK MINIMAP: JUMP · RIGHT-CLICK: ERASE"), viewW/2, viewH-10, 11, "#678", "center")
 }

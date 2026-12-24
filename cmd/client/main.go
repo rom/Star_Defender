@@ -40,6 +40,7 @@ type app struct {
 	mode      int
 	shownMode int  // last mode published to the page (see syncMode)
 	touch     bool // a touch screen is in use: show on-screen controls
+	flags     bool // the language flags are shown (see syncFlags)
 	t, last   float64
 	acc       float64
 	keys      map[string]bool
@@ -73,7 +74,9 @@ type app struct {
 	ed *editor
 }
 
-var menuItems = []string{"START GAME", "SINGLE LEVEL", "LEVEL EDITOR", "HIGH SCORES"}
+const gameName = "STAR DEFENDER" // the same in every language
+
+var menuItems = []string{mark("START GAME"), mark("SINGLE LEVEL"), mark("LEVEL EDITOR"), mark("HIGH SCORES")}
 
 func main() {
 	doc := js.Global().Get("document")
@@ -83,6 +86,8 @@ func main() {
 		keys: map[string]bool{}, tapped: map[string]bool{}, levels: level.Builtin(),
 	}
 	a.ed = newEditor(a)
+	setupLang(a.ed.relabel)
+	a.flags = true
 	a.name = loadName()
 	a.shownMode = -1
 	a.bindInput()
@@ -331,6 +336,9 @@ func (a *app) toTitle() {
 	a.audio.setSong(0, 0)
 }
 
+// loading is the message while an answer from the server is awaited.
+var loading = mark("LOADING...")
+
 func hasBoss(lv *level.Level) bool {
 	for _, e := range lv.Entities {
 		if e.Type == "dreadnought" {
@@ -459,7 +467,7 @@ func (a *app) submitScore() {
 		}
 		if status != 200 || json.Unmarshal(data, &resp) != nil {
 			a.showScores()
-			a.scoresMsg = "COULD NOT SAVE YOUR SCORE"
+			a.scoresMsg = mark("COULD NOT SAVE YOUR SCORE")
 			return
 		}
 		a.scores, a.rank, a.scoresMsg = resp.Scores, resp.Rank, ""
@@ -469,15 +477,15 @@ func (a *app) submitScore() {
 
 func (a *app) showScores() {
 	a.mode = modeScores
-	a.rank, a.scoresMsg, a.scores = 0, "LOADING...", nil
+	a.rank, a.scoresMsg, a.scores = 0, loading, nil
 	request("GET", "/api/scores", nil, func(status int, data []byte) {
 		if status != 200 || json.Unmarshal(data, &a.scores) != nil {
-			if a.scoresMsg == "LOADING..." {
-				a.scoresMsg = "HIGH SCORES UNAVAILABLE"
+			if a.scoresMsg == loading {
+				a.scoresMsg = mark("HIGH SCORES UNAVAILABLE")
 			}
 			return
 		}
-		if a.scoresMsg == "LOADING..." {
+		if a.scoresMsg == loading {
 			a.scoresMsg = ""
 		}
 	})
@@ -485,7 +493,7 @@ func (a *app) showScores() {
 
 func (a *app) openList() {
 	a.mode = modeList
-	a.listMsg = "LOADING..."
+	a.listMsg = loading
 	request("GET", "/api/levels", nil, func(status int, data []byte) {
 		var l []level.Summary
 		if status != 200 || json.Unmarshal(data, &l) != nil {
@@ -515,12 +523,12 @@ func (a *app) playListed() {
 			}
 		}
 	}
-	a.listMsg = "LOADING..."
+	a.listMsg = loading
 	request("GET", "/api/levels/"+s.ID, nil, func(status int, data []byte) {
 		a.listMsg = ""
 		var lv level.Level
 		if status != 200 || json.Unmarshal(data, &lv) != nil || lv.Validate() != nil {
-			a.listMsg = "COULD NOT LOAD THAT LEVEL"
+			a.listMsg = mark("COULD NOT LOAD THAT LEVEL")
 			return
 		}
 		if a.mode == modeList {
@@ -541,6 +549,7 @@ func (a *app) frame(now float64) {
 	a.t += dt
 	a.audio.tick()
 	a.syncMode()
+	a.syncFlags()
 
 	switch a.mode {
 	case modePlay:
@@ -566,8 +575,17 @@ func (a *app) frame(now float64) {
 		}
 	}
 	if a.audio.muted {
-		a.g.text("MUTED", viewW-10, viewH-12, 12, "#f66", "right")
+		a.g.text(tr("MUTED"), viewW-10, viewH-12, 12, "#f66", "right")
 	}
+}
+
+// levelName is the name to show: campaign levels are translated, the names
+// players gave their own levels are not.
+func levelName(name string, builtin bool) string {
+	if builtin {
+		return tr(name)
+	}
+	return name
 }
 
 func (a *app) drawPlay() {
@@ -576,38 +594,38 @@ func (a *app) drawPlay() {
 	switch {
 	case a.paused:
 		if a.touch {
-			a.banner("PAUSED", "TAP TO RESUME", "#8cf")
+			a.banner(tr("PAUSED"), tr("TAP TO RESUME"), "#8cf")
 		} else {
-			a.banner("PAUSED", "P TO RESUME · ESC TO QUIT", "#8cf")
+			a.banner(tr("PAUSED"), tr("P TO RESUME · ESC TO QUIT"), "#8cf")
 		}
 	case gm.State == game.Clear:
-		sub := "COLONIST BONUS " + strconv.Itoa(gm.Bonus)
+		sub := tr("COLONIST BONUS {n}", "n", gm.Bonus)
 		if !a.single && a.levelIdx+1 >= len(a.levels) {
-			a.banner("GALAXY SAVED!", sub, "#ff6")
+			a.banner(tr("GALAXY SAVED!"), sub, "#ff6")
 		} else {
-			a.banner("LEVEL COMPLETE", sub, "#6f8")
+			a.banner(tr("LEVEL COMPLETE"), sub, "#6f8")
 		}
 	case gm.State == game.GameOver:
-		a.banner("GAME OVER", "", "#f44")
+		a.banner(tr("GAME OVER"), "", "#f44")
 	case gm.State == game.Playing && gm.Time < 2.6 && gm.Lives > 0:
-		title := gm.L.Name
+		title := levelName(gm.L.Name, gm.L.Builtin)
 		if !a.single {
-			title = "LEVEL " + strconv.Itoa(gm.LevelNum)
+			title = tr("LEVEL {n}", "n", gm.LevelNum)
 		}
-		sub := gm.L.Name
+		sub := levelName(gm.L.Name, gm.L.Builtin)
 		if a.single {
-			sub = "PRACTICE"
+			sub = tr("PRACTICE")
 			if a.returnTo == modeEditor {
-				sub = "TEST PLAY · ESC RETURNS TO THE EDITOR"
+				sub = tr("TEST PLAY · ESC RETURNS TO THE EDITOR")
 				if a.touch {
-					sub = "TEST PLAY · ✕ RETURNS TO THE EDITOR"
+					sub = tr("TEST PLAY · ✕ RETURNS TO THE EDITOR")
 				}
 			}
 		}
 		a.banner(title, sub, "#8cf")
 	}
 	if gm.PlanetDead && gm.State == game.Playing && int(a.t*2)%2 == 0 {
-		a.g.text("PLANET LOST", viewW/2, 82, 14, "#f44", "center")
+		a.g.text(tr("PLANET LOST"), viewW/2, 82, 14, "#f44", "center")
 	}
 }
 
@@ -619,9 +637,9 @@ func (a *app) drawBackdrop() {
 
 func (a *app) drawTitle() {
 	g := a.g
-	g.text("STAR DEFENDER", viewW/2+4, 154, 84, "#a0f", "center")
-	g.text("STAR DEFENDER", viewW/2, 150, 84, "#6ff", "center")
-	g.text("PROTECT THE COLONISTS · DESTROY THE INVADERS", viewW/2, 212, 16, "#f9c", "center")
+	g.text(gameName, viewW/2+4, 154, 84, "#a0f", "center")
+	g.text(gameName, viewW/2, 150, 84, "#6ff", "center")
+	g.text(tr("PROTECT THE COLONISTS · DESTROY THE INVADERS"), viewW/2, 212, 16, "#f9c", "center")
 	for i, it := range menuItems {
 		y := 300 + float64(i)*40
 		col := "#89a"
@@ -629,53 +647,53 @@ func (a *app) drawTitle() {
 			col = "#fff"
 			a.drawShip(viewW/2-150, y, 1, true, a.t)
 		}
-		g.text(it, viewW/2, y, 26, col, "center")
+		g.text(tr(it), viewW/2, y, 26, col, "center")
 	}
 	if a.touch {
-		g.text("TAP TO CHOOSE", viewW/2, 478, 13, "#8cf", "center")
-		g.text("IN FLIGHT: STICK ON THE LEFT, FIRE · BOMB · WARP ON THE RIGHT", viewW/2, 498, 13, "#8cf", "center")
+		g.text(tr("TAP TO CHOOSE"), viewW/2, 478, 13, "#8cf", "center")
+		g.text(tr("IN FLIGHT: STICK ON THE LEFT, FIRE · BOMB · WARP ON THE RIGHT"), viewW/2, 498, 13, "#8cf", "center")
 	} else {
-		g.text("ARROWS / WASD  FLY     SPACE  FIRE     B  SMART BOMB     H  WARP", viewW/2, 478, 13, "#8cf", "center")
-		g.text("P  PAUSE     M  MUTE     N  MUSIC ON/OFF     ESC  QUIT", viewW/2, 498, 13, "#8cf", "center")
+		g.text(tr("ARROWS / WASD  FLY     SPACE  FIRE     B  SMART BOMB     H  WARP"), viewW/2, 478, 13, "#8cf", "center")
+		g.text(tr("P  PAUSE     M  MUTE     N  MUSIC ON/OFF     ESC  QUIT"), viewW/2, 498, 13, "#8cf", "center")
 	}
 }
 
 func (a *app) drawName() {
 	g := a.g
 	if a.victory {
-		g.text("VICTORY!", viewW/2, 120, 64, "#ff6", "center")
-		g.text("ALL "+strconv.Itoa(len(a.levels))+" LEVELS CLEARED", viewW/2, 172, 18, "#fff", "center")
+		g.text(tr("VICTORY!"), viewW/2, 120, 64, "#ff6", "center")
+		g.text(tr("ALL {n} LEVELS CLEARED", "n", len(a.levels)), viewW/2, 172, 18, "#fff", "center")
 	} else {
-		g.text("GAME OVER", viewW/2, 120, 64, "#f44", "center")
-		g.text("YOU REACHED LEVEL "+strconv.Itoa(a.finalLevel), viewW/2, 172, 18, "#fff", "center")
+		g.text(tr("GAME OVER"), viewW/2, 120, 64, "#f44", "center")
+		g.text(tr("YOU REACHED LEVEL {n}", "n", a.finalLevel), viewW/2, 172, 18, "#fff", "center")
 	}
-	g.text("SCORE  "+strconv.Itoa(a.finalScore), viewW/2, 230, 34, "#6ff", "center")
-	g.text("ENTER YOUR NAME", viewW/2, 300, 18, "#8cf", "center")
+	g.text(tr("SCORE  {n}", "n", a.finalScore), viewW/2, 230, 34, "#6ff", "center")
+	g.text(tr("ENTER YOUR NAME"), viewW/2, 300, 18, "#8cf", "center")
 	cursor := "_"
 	if int(a.t*3)%2 == 0 || a.submitting {
 		cursor = " "
 	}
 	if a.touch { // the HTML name field is shown instead
 		if a.submitting {
-			g.text("SAVING...", viewW/2, 470, 14, "#89a", "center")
+			g.text(tr("SAVING..."), viewW/2, 470, 14, "#89a", "center")
 		}
 		return
 	}
 	g.text(a.name+cursor, viewW/2, 340, 34, "#fff", "center")
-	msg := "ENTER TO SAVE · ESC TO SKIP"
+	msg := tr("ENTER TO SAVE · ESC TO SKIP")
 	if a.submitting {
-		msg = "SAVING..."
+		msg = tr("SAVING...")
 	}
 	g.text(msg, viewW/2, 400, 14, "#89a", "center")
 }
 
 func (a *app) drawScores() {
 	g := a.g
-	g.text("HIGH SCORES", viewW/2, 90, 48, "#6ff", "center")
+	g.text(tr("HIGH SCORES"), viewW/2, 90, 48, "#6ff", "center")
 	if a.scoresMsg != "" {
-		g.text(a.scoresMsg, viewW/2, 140, 16, "#f88", "center")
+		g.text(tr(a.scoresMsg), viewW/2, 140, 16, "#f88", "center")
 	} else if len(a.scores) == 0 {
-		g.text("NO SCORES YET - BE THE FIRST!", viewW/2, 250, 18, "#fff", "center")
+		g.text(tr("NO SCORES YET - BE THE FIRST!"), viewW/2, 250, 18, "#fff", "center")
 	}
 	for i, s := range a.scores {
 		if i >= 10 {
@@ -692,24 +710,24 @@ func (a *app) drawScores() {
 		g.text(strconv.Itoa(i+1)+".", 290, y, 20, col, "right")
 		g.text(s.Name, 310, y, 20, col, "left")
 		g.text(strconv.Itoa(s.Score), 600, y, 20, col, "right")
-		g.text("LV "+strconv.Itoa(s.Level), 680, y, 16, col, "right")
+		g.text(tr("LV {n}", "n", s.Level), 680, y, 16, col, "right")
 	}
 	if a.rank > 10 {
-		g.text("YOUR RANK: "+strconv.Itoa(a.rank), viewW/2, 478, 16, "#ff6", "center")
+		g.text(tr("YOUR RANK: {n}", "n", a.rank), viewW/2, 478, 16, "#ff6", "center")
 	}
 	if a.touch {
-		g.text("TAP TO CONTINUE", viewW/2, 506, 14, "#89a", "center")
+		g.text(tr("TAP TO CONTINUE"), viewW/2, 506, 14, "#89a", "center")
 	} else {
-		g.text("PRESS ENTER", viewW/2, 506, 14, "#89a", "center")
+		g.text(tr("PRESS ENTER"), viewW/2, 506, 14, "#89a", "center")
 	}
 }
 
 func (a *app) drawList() {
 	g := a.g
-	g.text("SINGLE LEVEL", viewW/2, 80, 44, "#6ff", "center")
-	g.text("PRACTICE ANY LEVEL - SCORES ARE NOT RECORDED", viewW/2, 118, 13, "#89a", "center")
+	g.text(tr("SINGLE LEVEL"), viewW/2, 80, 44, "#6ff", "center")
+	g.text(tr("PRACTICE ANY LEVEL - SCORES ARE NOT RECORDED"), viewW/2, 118, 13, "#89a", "center")
 	if a.listMsg != "" {
-		g.text(a.listMsg, viewW/2, 146, 15, "#f88", "center")
+		g.text(tr(a.listMsg), viewW/2, 146, 15, "#f88", "center")
 	}
 	top := a.listTop()
 	for i := top; i < len(a.list) && i < top+listRows; i++ {
@@ -720,23 +738,23 @@ func (a *app) drawList() {
 			col = "#fff"
 			g.rect(200, y-13, 560, 26, "#135")
 		}
-		label := s.Name
+		label := levelName(s.Name, s.Builtin)
 		if s.Builtin {
 			label = strconv.Itoa(i+1) + ". " + label
 		}
 		g.text(label, 216, y, 17, col, "left")
-		by := "CUSTOM"
+		by := tr("CUSTOM")
 		if s.Builtin {
-			by = "CAMPAIGN"
+			by = tr("CAMPAIGN")
 		} else if s.Author != "" {
-			by = "BY " + s.Author
+			by = tr("BY {name}", "name", s.Author)
 		}
 		g.text(by, 746, y, 13, col, "right")
 	}
 	if a.touch {
-		g.text("TAP A LEVEL TO PLAY · ▲▼ SCROLL · ✕ BACK", viewW/2, 506, 14, "#89a", "center")
+		g.text(tr("TAP A LEVEL TO PLAY · ▲▼ SCROLL · ✕ BACK"), viewW/2, 506, 14, "#89a", "center")
 	} else {
-		g.text("↑↓ SELECT · ENTER PLAY · ESC BACK", viewW/2, 506, 14, "#89a", "center")
+		g.text(tr("↑↓ SELECT · ENTER PLAY · ESC BACK"), viewW/2, 506, 14, "#89a", "center")
 	}
 }
 
