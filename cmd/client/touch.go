@@ -26,6 +26,29 @@ func (a *app) syncMode() {
 	}
 }
 
+// syncFlags shows the page's language flags on every screen but in flight.
+func (a *app) syncFlags() {
+	if on := a.mode != modePlay || a.paused; on != a.flags {
+		a.flags = on
+		showFlags(on)
+	}
+}
+
+// flagRoom is how far, in canvas pixels, the language flags reach in over the
+// top right corner of the game. The paused game moves its HUD out of the way.
+func (a *app) flagRoom() float64 {
+	if !a.flags {
+		return 0
+	}
+	r := a.canvas.Call("getBoundingClientRect")
+	w := r.Get("width").Float()
+	if w == 0 || r.Get("top").Float() > 48 {
+		return 0
+	}
+	flagsLeft := js.Global().Get("innerWidth").Float() - 88
+	return math.Max(0, (r.Get("right").Float()-flagsLeft)*viewW/w)
+}
+
 // bindTouch wires up the on-screen controls (see #touch in index.html).
 // They work by pressing the same virtual keys the keyboard does.
 func (a *app) bindTouch() {

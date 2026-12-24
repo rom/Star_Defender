@@ -7,6 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Star Defender</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="css/flags.css">
 </head>
 <body>
 <main id="stage">
@@ -104,7 +105,9 @@
 </aside>
 
 <script src="wasm_exec.js"></script>
-<script>
+<script type="module">
+import "./js/page.js";
+import { t } from "./js/i18n.js";
 (async () => {
   const loading = document.getElementById("loading");
   try {
@@ -120,7 +123,7 @@
     }
     go.run(inst);
   } catch (e) {
-    loading.textContent = "Could not start the game: " + e.message;
+    loading.textContent = t('Could not start the game: {error}', { error: e.message });
   }
 })();
 </script>

@@ -260,16 +260,17 @@ func (a *app) drawHUD() {
 	for i := 0; i < gm.Lives-1 && i < 6; i++ {
 		g.poly(shipHull, 24+float64(i)*30, 46, 0.6, 0.6, "#123", "#dff")
 	}
+	right := viewW - a.flagRoom()
 	for i := 0; i < gm.Bombs; i++ {
-		g.circle(viewW-20-float64(i)*18, 46, 6, "#f84", "#ff6")
+		g.circle(right-20-float64(i)*18, 46, 6, "#f84", "#ff6")
 	}
-	title := gm.L.Name
+	title := levelName(gm.L.Name, gm.L.Builtin)
 	if !a.single {
-		title = "LEVEL " + strconv.Itoa(gm.LevelNum)
+		title = tr("LEVEL {n}", "n", gm.LevelNum)
 	}
-	g.text(title, viewW-12, 14, 14, "#8cf", "right")
-	g.text("ENEMIES "+strconv.Itoa(gm.EnemiesLeft()), viewW-12, 30, 12, "#f88", "right")
-	g.text("COLONISTS "+strconv.Itoa(gm.AliveColonists()), 220, 46, 12, "#f9c", "right")
+	g.text(title, right-12, 14, 14, "#8cf", "right")
+	g.text(tr("ENEMIES {n}", "n", gm.EnemiesLeft()), right-12, 30, 12, "#f88", "right")
+	g.text(tr("COLONISTS {n}", "n", gm.AliveColonists()), 220, 46, 12, "#f9c", "right")
 
 	// radar: the whole world, centred on the camera
 	const rx, ry, rw, rh = 240.0, 6.0, 480.0, 50.0
